@@ -2097,6 +2097,7 @@ function stream2result(result, chunk, ctx) {
       func.arguments = (func.arguments || "") + (tc.function.arguments || "");
     }
   }
+  if (chunk.usage) result.usage = chunk.usage;
   return result;
 }
 stream2result;
@@ -2327,7 +2328,7 @@ function text2run(text, ctx, opts) {
 }
 text2run;
 async function file2run(args, params, ctx) {
-  var lctx, text, stop, errors, turnsSaved, node, longFormatRegex, isLong, initialText, response, res, r, chunk, itergJ0cxKj, _ref;
+  var lctx, text, stop, errors, turnsSaved, node, longFormatRegex, isLong, initialText, response, res, r, chunk, iterg7mCGFk, _ref;
   var lctx;
   lctx = ctx.clone();
   if (params) lctx.ms.unshift(envmd(params));
@@ -2417,7 +2418,7 @@ async function file2run(args, params, ctx) {
       msgs2msgs: save
     });
     chunk = {};
-    itergJ0cxKj = new AsyncIter();
+    iterg7mCGFk = new AsyncIter();
     (async function($lastRes) {
       var _ref;
       try {
@@ -2425,20 +2426,20 @@ async function file2run(args, params, ctx) {
           chunk = await r.next();
           res = (chunk.value || "");
           $lastRes = transformOutput(res) || $lastRes;
-          itergJ0cxKj.result = {
+          iterg7mCGFk.result = {
             value: $lastRes
           }
         }
-        _ref = itergJ0cxKj.result = {
+        _ref = iterg7mCGFk.result = {
           value: $lastRes,
           done: true
         }
       } catch (e) {
-        _ref = (itergJ0cxKj.err = e);
+        _ref = (iterg7mCGFk.err = e);
       }
       return _ref;
     })();
-    _ref = itergJ0cxKj;
+    _ref = iterg7mCGFk;
   }
   return _ref;
 }

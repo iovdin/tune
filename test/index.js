@@ -1211,6 +1211,7 @@ tests.text2stream1 = async function() {
   
   assert.match(msgs[0].content, /groot/i);
 };
+// TODO: add stream test for usage, it should return usage
 
 tests.text2stream2 = async function() {
   const ctx = tune.makeContext({
