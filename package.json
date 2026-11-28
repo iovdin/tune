@@ -1,6 +1,6 @@
 {
   "name": "tune-sdk",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "description": "chat with llm in a text file. core package",
   "main": "dist/tune.js",
   "module": "src/tune.mjs",

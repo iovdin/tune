@@ -18,8 +18,8 @@ const util = require("util");
 // tune  - execute call/file and quit
 // tune rpc - run rpc server
 
-function getHomedir(home) {
-  return path.resolve(path.normalize((home || process.env.TUNE_HOME || "~/.tune")
+function getHome() {
+  return path.resolve(path.normalize((process.env.TUNE_HOME || "~/.tune")
     .replace("~", os.homedir())));
 }
 
@@ -58,9 +58,9 @@ function parseSet(set) {
     return memo
   }, {})
 }
-async function initConfig({ home, force }) {
+async function initConfig({ force }) {
   let stdout, stderr, _i;
-  const homedir = getHomedir(home);
+  const homedir = getHome();
   if (!force && fs.existsSync(homedir)) return;
   console.error("[tune] initialize " + homedir);
   fs.mkdirSync(homedir, {
@@ -80,7 +80,7 @@ async function initConfig({ home, force }) {
     console.error(err)
   }
   console.error("[tune] done");
-  console.error(`[tune] edit ${homedir}/.env and add OPENAI_KEY and other keys, change ${homedir}/default.ctx.js to customize tune`);
+  console.error(`[tune] edit ${homedir}/.env and add OPENROUTER_KEY and other keys, change ${homedir}/tune.config.js to customize tune`);
 }
 
 async function suggest(params, ctx) {
@@ -138,14 +138,14 @@ async function remoteContext(name, params) {
   return node;
 }
 
-async function runRpc({ debug, home, path }) {
+async function runRpc({ debug, context }) {
   var inStream, outStream, debugStream, ctx, server;
   inStream = stream.Readable.toWeb(process.stdin);
   outStream = stream.Writable.toWeb(process.stdout);
   debugStream = ((typeof debug === "string") ? fs.createWriteStream(debug, {
     flags: "a"
   }) : undefined);
-  ctx = await initContext({ home, path });
+  ctx = await initContext({ context });
   let cleanCtx = ctx.clone()
   server = rpc.jsonrpc({
     inStream: inStream,
@@ -207,16 +207,16 @@ async function runRpc({ debug, home, path }) {
   // console.log("node", node)
   return null;
 }
-async function run({ home, stop, params, silent, user, system, save, text , response, path, filename }) {
-  const ctx = await initContext({ home, path });
+async function run({ stop, params, silent, user, system, save, text , response, filename, context }) {
+  const ctx = await initContext({ params, context });
   const res = await ctx.file2run({ user, system, save, text, response, errors: "message", stop, filename }, params);
   if (!silent) {
     console.log(res)
   }
 }
 
-async function readNode({ home, path: addPaths, name, filename, silent, params }) {
-  const ctx = await initContext({ home, path: addPaths, params });
+async function readNode({ name, filename, silent, params, context }) {
+  const ctx = await initContext({ params, context });
   const node = await ctx.resolve(name);
   if (!node) {
     throw Error(`variable not found: ${name}`);
@@ -235,8 +235,8 @@ async function readNode({ home, path: addPaths, name, filename, silent, params }
   }
 }
 
-async function execNode({ home, path: addPaths, name, args, silent, params }) {
-  const ctx = await initContext({ home, path: addPaths, params });
+async function execNode({ name, args, silent, params, context }) {
+  const ctx = await initContext({ params, context });
   const node = await ctx.resolve(name);
   if (!node) {
     throw Error(`variable not found: ${name}`);
@@ -261,8 +261,8 @@ async function execNode({ home, path: addPaths, name, args, silent, params }) {
   }
 }
 
-async function writeNode({ home, path: addPaths, name, text, silent, params }) {
-  const ctx = await initContext({ home, path: addPaths, params });
+async function writeNode({ name, text, silent, params, context }) {
+  const ctx = await initContext({ params, context });
   const stdinText = await readStdin();
   const content = text !== undefined ? text : stdinText;
   if (content === undefined || content === "") {
@@ -274,9 +274,9 @@ async function writeNode({ home, path: addPaths, name, text, silent, params }) {
   }
 }
 
-async function resolveNode({ home, path: addPaths, name, silent, params }) {
-  const ctx = await initContext({ home, path: addPaths, params });
-  const node = await ctx.resolve(name);
+async function resolveNode({ name, silent, params, type, match, output, context }) {
+  const ctx = await initContext({ params, context });
+  const node = await ctx.resolve(name, { type, match, output});
   if (!node) {
     throw Error(`variable not found: ${name}`);
   }
@@ -294,70 +294,38 @@ function flatten(array) {
     return memo
   }, [])
 }
-
-async function initContext({ home, path: addPaths, params }) {
-  var dirs, pwd, ctx, dir, ctxName, ext, module, m, _i, _ref, _len, _i0, _ref0, _len0;
-  var dirs;
-  var pwd;
-  dirs = [];
-  pwd = process.cwd();
-  if (addPaths) dirs = addPaths.split(path.delimiter)
-    .map((function(dir) {
-      return path.resolve(pwd, dir);
-    }));
-  dirs.push(getHomedir(home));
-  dirs.unshift(pwd);
-  if (process.env.TUNE_PATH) {
-    dirs = dirs.concat(process.env.TUNE_PATH.split(path.delimiter))
-  }
-  process.env.TUNE_PATH = dirs.join(path.delimiter);
-  ctx = tune.makeContext({
-    TUNE_PATH: process.env.TUNE_PATH,
-    TUNE_HOME: getHomedir(home)
+async function initContext({ params = {}, context } = {}) {
+  const home = getHome();
+  const ctx = tune.makeContext({
+    TUNE_HOME: home,
+    ...params
   });
-  _ref = dirs;
-  for (_i = 0, _len = _ref.length; _i < _len; ++_i) {
-    dir = _ref[_i];
-    var ctxName;
-    ctxName = ["default.ctx.js", "default.ctx.cjs", "default.ctx.mjs"]
-      .map((function(name) {
-        return path.join(dir, name);
-      }))
-      .find((function(name) {
-        return fs.existsSync(name);
-      }));
-    if (!ctxName) continue;
-    var ext;
-    var module;
-    ext = path.extname(ctxName);
-    module = null;
-    if ((ext === ".js" || ext === ".cjs")) {
-      module = require(ctxName);
-    } else {
-      module = await import(ctxName);
-      module = module.default;
-    }
-    if ((typeof module === "function")) {
-      ctx.use(module);
-    } else if (Array.isArray(module)) {
-      _ref0 = module.flat(Infinity);
-      for (_i0 = 0, _len0 = _ref0.length; _i0 < _len0; ++_i0) {
-        m = _ref0[_i0];
-        if ((typeof m === "function")) {
-          ctx.use(m);
-        } else {
-          throw Error(`err: Context file export is not an array of functions or function ${ctxName}: ${m}`);
-        }
-      }
-    } else {
-      throw Error(`err: Context file export is not an array of functions or function ${ctxName}: ${m}`);
-    }
+  const ctxName = path.resolve(context || path.join(home, "tune.config.js"));
+  if (!fs.existsSync(ctxName)) {
+    if (context) throw Error(`Context file not found: ${ctxName}`);
+    return ctx;
   }
-  if (params) ctx.ms.unshift(envmd(params));
-  return ctx;
+
+  let contextModule;
+  const ext = path.extname(ctxName);
+  if (ext === ".js" || ext === ".cjs") {
+    contextModule = require(ctxName);
+  } else if (ext === ".mjs") {
+    contextModule = (await import(ctxName)).default;
+  } else {
+    throw Error(`Unsupported context file extension: ${ctxName}`);
+  }
+
+  if (typeof contextModule === "function") {
+    return (await contextModule(ctx)) || ctx;
+  }
+  if (Array.isArray(contextModule)) {
+    ctx.use(...contextModule.flat(Infinity));
+    return ctx;
+  }
+  throw Error(`Context file export is not a function or array: ${ctxName}`);
 }
 async function main() {
-
   let version = "0.0.0";
   try {
     var pkg = require(path.resolve(__dirname, "../package.json"));
@@ -372,8 +340,7 @@ async function main() {
     .description("Command Line Interface for Tune")
     .version(version)
     .helpOption(true)
-    .option("--home <dir>", "Tune config directory (default: ~/.tune)")
-    .option("--path <paths>", "Additional search paths (colon-separated)")
+    .option("--context <file>", "Context file (default: ~/.tune/tune.config.js)")
     .addHelpText("after", "\nEXAMPLES:\n  tune --system \"You are Groot\" --user \"Hi how are you?\"\n  tune --user \"continue the conversation\" --filename chat.chat --save\n  tune --set test=hello --user \"@test\" --system \"Echo assistant\"\n  echo \"hi how are you\" | tune\n  ls | tune --user \"is there any directory that reminds about ml? @text\"\n  tune rpc\n  tune init --force\n");
 
   program
@@ -412,7 +379,7 @@ async function main() {
         return cmd.help();
       }
 
-      await initConfig({ home: opts.home });
+      await initConfig(opts);
       await run(opts);
     })
 
@@ -435,12 +402,11 @@ async function main() {
     .option("-r, --root <path>", "root directory for server", process.cwd())
     .action( async (opts, cmd) => {
       opts = { ...opts, ...cmd.parent.opts() }
-      // console.log(opts)
-      const { home, path, static, port, root } = opts
+      const { static, port, root, context } = opts
       
-      await initConfig({ home });
+      await initConfig(opts);
 
-      const ctx = await initContext({ home, path });
+      const ctx = await initContext({ context });
       ws({ port, static, root, ctx})
     })
 
@@ -453,10 +419,9 @@ async function main() {
     .option("--set [params...]", "set a template variables, --set a=b --set c=d")
     .action(async (name, opts, cmd) => {
       opts = { ...opts, ...cmd.parent.opts() };
-      await initConfig({ home: opts.home });
+      await initConfig(opts);
       await readNode({
-        home: opts.home,
-        path: opts.path,
+        context: opts.context,
         name,
         filename: opts.filename,
         silent: opts.silent,
@@ -471,15 +436,16 @@ async function main() {
     .allowUnknownOption(true)
     .allowExcessArguments(true)
     .option("--set [params...]", "set a template variables, --set a=b --set c=d")
+    .option("-f, --filename <file>", "Write output to file instead of printing")
     .action(async (name, opts, cmd) => {
       opts = { ...opts, ...cmd.parent.opts() };
       const rawArgs = cmd.parent.rawArgs;
       const execIndex = rawArgs.findIndex(arg => arg === "exec");
       const args = parseToolArgs(execIndex === -1 ? [] : rawArgs.slice(execIndex + 2));
-      await initConfig({ home: opts.home });
+      await initConfig(opts);
       await execNode({
-        home: opts.home,
-        path: opts.path,
+        context: opts.context,
+        filename: opts.filename,
         name,
         args,
         silent: opts.silent,
@@ -493,12 +459,13 @@ async function main() {
     .argument("<name>", "Variable name to write to")
     .option("-t, --text <content>", "Content to write (default: reads from stdin)")
     .option("--set [params...]", "set a template variables, --set a=b --set c=d")
+    .option("-f, --filename <file>", "Write output to file instead of printing")
     .action(async (name, opts, cmd) => {
       opts = { ...opts, ...cmd.parent.opts() };
-      await initConfig({ home: opts.home });
+      await initConfig(opts);
       await writeNode({
-        home: opts.home,
-        path: opts.path,
+        context: opts.context,
+        filename: opts.filename,
         name,
         text: opts.text,
         silent: opts.silent,
@@ -511,15 +478,19 @@ async function main() {
     .description("Resolve a variable and print the node using util.inspect")
     .argument("<name>", "Variable name to resolve")
     .option("--set [params...]", "set a template variables, --set a=b --set c=d")
+    .option("-f, --filename <file>", "Write output to file instead of printing")
+
+    .addOption(new Option("--type <type>", "node type", "any").choices(["llm", "text", "image", "tool", "processor", "any"]).default("any"))
+    .addOption(new Option("--match <match>", "is it exact or regex match", "exact").choices(["exact", "regex"]).default("exact"))
+    .addOption(new Option("--output <output>", "how many results to return", "first").choices(["first", "all"]).default("first"))
     .action(async (name, opts, cmd) => {
       opts = { ...opts, ...cmd.parent.opts() };
-      await initConfig({ home: opts.home });
+      await initConfig(opts);
       await resolveNode({
-        home: opts.home,
-        path: opts.path,
+        ...opts,
         name,
-        silent: opts.silent,
-        params: parseSet(opts.set)
+        params: parseSet(opts.set),
+        context: opts.context
       });
     })
 

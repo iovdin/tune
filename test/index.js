@@ -21,6 +21,10 @@ const env = {
 };
 
 
+assert(process.env.OPENAI_KEY)
+assert(process.env.OPENROUTER_KEY)
+
+
 // Default LLM config reused in tests
 const defaultLLM = {
   type: "llm",
@@ -1040,36 +1044,32 @@ tests.text2process2 = async function() {
     mock: {
       name: "mock",
       type: "processor",
-      exec: async (node, args, ctx) => ({
-        ...ctx,
-        resolve: async (name, args) => {
-          if (name === "hello") {
-            return  {
-              name: "hello",
-              type: "text",
-              read: async () => "world"
-            }
+      exec: async (node, args, ctx) => {
+        node = node || ctx
+        node.use(tune.envmd({
+          hello:  {
+            name: "hello",
+            type: "text",
+            read: async () => "world"
           }
-          return ctx.resolve(name, args)
-        }
-      })
+        }))
+        return node
+      }
     },
     mock1: {
       name: "mock1",
       type: "processor",
-      exec: async (node, args, ctx) => ({
-        ...ctx,
-        resolve: async (name, args) => {
-          if (name === "world") {
-            return  {
-              name: "world",
-              type: "text",
-              read: async () => "!"
-            }
+      exec: async (node, args, ctx) => {
+        node = node || ctx
+        node.use(tune.envmd({
+          world: {
+            name: "world",
+            type: "text",
+            read: async () => "!"
           }
-          return ctx.resolve(name, args)
-        }
-      })
+        }))
+        return node
+      }
     },
   })
 
@@ -1800,7 +1800,7 @@ function spawnRPC(exports = {}) {
 
   const proc = cp.spawn(
     "bun",
-    ["bin/cli.js", "rpc", "--debug", "--path", "test/"],
+    ["bin/cli.js", "rpc", "--debug", "--context", "./test/tune.config.js"],
     {
       encoding: "utf8",
       env: process.env,
@@ -1954,10 +1954,10 @@ tests.cli2 = async function() {
   }
 
   console.log("cli2 - system + user");
-  let out = execCmd("--system '@echo' --user 'hello' --path tools/");
+  let out = execCmd("--system '@echo' --user 'hello' --context tune.config.js");
   assert.equal(out, "hello");
 
-  out = execCmd("-s @echo --path tools/ hello");
+  out = execCmd("-s @echo --context tune.config.js hello");
   assert.equal(out, "hello");
 
   // prepare chats directory
@@ -1969,7 +1969,7 @@ tests.cli2 = async function() {
 
   console.log("cli2 - save to file");
   let filename = mkfile();
-  out = execCmd(`--system '@echo' --user 'hello' --path tools/ --save --filename ${filename}`);
+  out = execCmd(`--system '@echo' --user 'hello' --context tune.config.js --save --filename ${filename}`);
   assert.equal(out, "hello");
   assert.ok(fs.existsSync(filename));
   const content = fs.readFileSync(filename, "utf8");
@@ -2004,12 +2004,12 @@ tests.cliRead = async function() {
   }
 
   console.log("cliRead - read text variable");
-  let out = execCmd("read echo --path .");
+  let out = execCmd("read echo --context tune.config.js");
   assert.equal(out, "You are echo you print everything back");
 
   console.log("cliRead - read with --filename");
   const tmpFile = path.resolve(__dirname, `read_${Date.now()}.txt`);
-  out = execCmd(`read echo --path . --filename ${tmpFile}`);
+  out = execCmd(`read echo --context tune.config.js --filename ${tmpFile}`);
   assert.match(out, /written to/);
   const content = fs.readFileSync(tmpFile, "utf8").trim();
   assert.equal(content, "You are echo you print everything back");
@@ -2017,7 +2017,7 @@ tests.cliRead = async function() {
 
   console.log("cliRead - read not found");
   assert.throws(
-    () => execCmd("read nonexistent --path ."),
+    () => execCmd("read nonexistent --context tune.config.js"),
     /variable not found/
   );
 };
@@ -2035,22 +2035,22 @@ tests.cliExec = async function() {
   }
 
   console.log("cliExec - exec tool with params");
-  let out = execCmd("exec mult --path . --a=6 --b=7");
+  let out = execCmd("exec mult --context tune.config.js --a=6 --b=7");
   assert.equal(out, "42");
 
   console.log("cliExec - exec tool with JSON from stdin");
-  out = execCmd("exec mult --path .", JSON.stringify({ a: 3, b: 5 }));
+  out = execCmd("exec mult --context tune.config.js", JSON.stringify({ a: 3, b: 5 }));
   assert.equal(out, "15");
 
   console.log("cliExec - exec tool with text from stdin fallback");
   // If stdin is not valid JSON, it goes into args.text
   // mult.tool.js uses { a, b }, so text won't be used — but it should not crash
-  out = execCmd("exec mult --path . --a=2 --b=3", "not json");
+  out = execCmd("exec mult --context tune.config.js --a=2 --b=3", "not json");
   assert.equal(out, "6");
 
   console.log("cliExec - exec not found");
   assert.throws(
-    () => execCmd("exec nonexistent --path ."),
+    () => execCmd("exec nonexistent --context tune.config.js"),
     /variable not found/
   );
 };
@@ -2101,18 +2101,18 @@ tests.cliResolve = async function() {
   }
 
   console.log("cliResolve - resolve text node");
-  let out = execCmd("resolve echo --path .");
+  let out = execCmd("resolve echo --context tune.config.js");
   assert.match(out, /type:\s*'text'/);
   assert.match(out, /name:\s*'echo'/);
 
   console.log("cliResolve - resolve tool node");
-  out = execCmd("resolve mult --path .");
+  out = execCmd("resolve mult --context tune.config.js");
   assert.match(out, /type:\s*'tool'/);
   assert.match(out, /name:\s*'mult'/);
 
   console.log("cliResolve - resolve not found");
   assert.throws(
-    () => execCmd("resolve nonexistent --path ."),
+    () => execCmd("resolve nonexistent --context tune.config.js"),
     /variable not found/
   );
 };
@@ -2245,7 +2245,7 @@ tests.ws = async function () {
   const port = 8081
   const proc = cp.spawn(
     "node",
-    ["bin/cli.js", "ws", "--path", "test/", "--port", port],
+    ["bin/cli.js", "ws", "--context", "./test/tune.config.js", "--port", port],
     {
       encoding: "utf8",
       env: process.env,
@@ -2272,7 +2272,7 @@ tests.ws = async function () {
   const ctx = new ContextWebsocket(`ws://localhost:${port}`)
   console.log("read/write");
   const filename = "test/tmp.txt";
-  await ctx.write(filename, "value")
+  await ctx.write(filename, "value");
   assert.ok(fs.existsSync(filename));
 
   res = await ctx.read(filename)
@@ -2286,7 +2286,8 @@ tests.ws = async function () {
   */
 
   console.log("tool");
-  res = await ctx.exec("test/mult.tool.js", { a: 2, b: 2})
+  // console.log(await ctx.resolve(".*", {output: "all", match: "regex", type: "tool"}))
+  res = await ctx.exec("mult", { a: 2, b: 2})
   assert.equal(res, 4)
 
   console.log("llm");
