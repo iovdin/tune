@@ -1077,15 +1077,39 @@ Context.prototype.clone = (function() {
     .concat([]);
   return res;
 });
-Context.prototype.use = (function(middleware) {
-  var _ref;
-  if ((typeof middleware !== "function")) {
-    _ref = undefined;
-    throw Error(tpl("middleware {} is not a function", ((typeof util !== 'undefined') ? util.inspect(middleware) : middleware)));
-  } else {
-    _ref = ((middleware.name === "write") ? this.ws.push(middleware) : this.ms.push(middleware));
-  }
-  return _ref;
+Context.prototype.use = (function() {
+  var self, _i;
+  var middlewares = 1 <= arguments.length ? [].slice.call(arguments, 0, _i = arguments.length - 0) : (_i = 0, []);
+  var self;
+  self = this;
+  middlewares.forEach((function(middleware) {
+    var _ref;
+    if ((typeof middleware !== "function")) {
+      _ref = undefined;
+      throw Error(tpl("middleware {} is not a function", ((typeof util !== 'undefined') ? util.inspect(middleware) : middleware)));
+    } else {
+      _ref = ((middleware.name === "write") ? self.ws.push(middleware) : self.ms.push(middleware));
+    }
+    return _ref;
+  }));
+  return self;
+});
+Context.prototype.unshift = (function() {
+  var self, _i;
+  var middlewares = 1 <= arguments.length ? [].slice.call(arguments, 0, _i = arguments.length - 0) : (_i = 0, []);
+  var self;
+  self = this;
+  middlewares.forEach((function(middleware) {
+    var _ref;
+    if ((typeof middleware !== "function")) {
+      _ref = undefined;
+      throw Error(tpl("middleware {} is not a function", ((typeof util !== 'undefined') ? util.inspect(middleware) : middleware)));
+    } else {
+      _ref = ((middleware.name === "write") ? self.ws.unshift(middleware) : self.ms.unshift(middleware));
+    }
+    return _ref;
+  }));
+  return self;
 });
 async function resolve(ctx, name, args, middlewares) {
   var i, output, match, type, result, res, resolveStack, md;
@@ -1499,19 +1523,31 @@ async function text2ast(text, ctx, resolve) {
   var lastRole;
   lastRole = '';
   async function parse(text, recursive, ctx) {
-    var nodeStack, nodes, index, reAst, m, row, col, match, role, roleName, name, prefix, args, proc, filename, resolved, pargs, pname, p, err, schema, lctx, _ref, _i, _i0, _ref0, _len;
+    var nodeStack, nodes, index, posCursor, row, lineStart, reAst, m, col, match, role, roleName, name, prefix, args, proc, filename, resolved, pargs, pname, p, err, schema, lctx, _i, _ref, _len;
     nodeStack = nodeStack || [];
     var nodes;
     nodes = [];
     var index;
     index = 0;
+    var posCursor;
+    var row;
+    var lineStart;
+    posCursor = 0;
+    row = 0;
+    lineStart = 0;
     reAst = /(?<prefix1>@{1,2})\{(?<name1>(?:\\\}|[^}])+)\}|(?<prefix>@{1,2})(?<name>[\S]+)|(?<role>^(?:s|system|u|user|a|assistant|tc|tool_call|tr|tool_result|c|comment|au|audio|err|error))\s*(?<roleName>\([^\)]+\))?\s*:/gm;
     while (m = reAst.exec(text)) {
       if (((lastRole === "a" || lastRole === "tc" || lastRole === "err" || lastRole === "assistant" || lastRole === "tool_call" || lastRole === "error") && !m.groups.role)) continue;
       if (((m.index > 0) && (text.charAt(m.index - 1) === String.fromCharCode(92)))) continue;
-      _ref = getPos(m.index, text);
-      row = _ref[0];
-      col = _ref[1];
+      while (posCursor < m.index) {
+        if ((text.charCodeAt(posCursor) === 10)) {
+          row = row + 1;
+          lineStart = posCursor + 1;
+        }
+        posCursor = posCursor + 1;
+      }
+      var col;
+      col = m.index - lineStart;
       if ((m.index - index)) {
         nodes.push({
           type: "text",
@@ -1604,9 +1640,7 @@ async function text2ast(text, ctx, resolve) {
               it = it.filter((function(item) {
                 return (item !== "ignore");
               }));
-              it = (resolved = it.map((function(item) {
-                return (((((typeof item !== "undefined") && (item !== null) && !Number.isNaN(item) && (typeof item.type !== "undefined") && (item.type !== null) && !Number.isNaN(item.type)) ? item.type : undefined) === "context") ? (ctx = Object.assign(ctx.clone(), item)) : item);
-              })));
+              it = (resolved = it);
               return it;
             })(await Promise.all(resolved.map((function(r) {
               return p.exec.call(ctx, r, pargs[0], ctx);
@@ -1623,9 +1657,9 @@ async function text2ast(text, ctx, resolve) {
           }
         }
       }
-      _ref0 = resolved.concat();
-      for (_i0 = 0, _len = _ref0.length; _i0 < _len; ++_i0) {
-        resolved = _ref0[_i0];
+      _ref = resolved.concat();
+      for (_i = 0, _len = _ref.length; _i < _len; ++_i) {
+        resolved = _ref[_i];
         if (!resolved) throw new TuneError(("'" + name + "' not found"), filename, row, col);
         resolved.start = m.index;
         resolved.end = m.index + match.length;
@@ -2196,6 +2230,7 @@ function text2run(text, ctx, opts) {
       payload = await ast2payload(ast, ctx);
       llm = payload.llm;
       lctx = payload.ctx;
+      if (!llm) throw Error("No llm found");
       stream2result = (stream2result || llm.stream2result)
         .bind(llm);
       result2msg = (result2msg || llm.result2msg)
@@ -2328,10 +2363,10 @@ function text2run(text, ctx, opts) {
 }
 text2run;
 async function file2run(args, params, ctx) {
-  var lctx, text, stop, errors, turnsSaved, node, longFormatRegex, isLong, initialText, response, res, r, chunk, iterg7mCGFk, _ref;
+  var lctx, text, stop, errors, turnsSaved, node, longFormatRegex, isLong, initialText, response, res, r, chunk, itergUnpjTK, _ref;
   var lctx;
   lctx = ctx.clone();
-  if (params) lctx.ms.unshift(envmd(params));
+  if (params) lctx.unshift(envmd(params));
   var text;
   var stop;
   var errors;
@@ -2418,7 +2453,7 @@ async function file2run(args, params, ctx) {
       msgs2msgs: save
     });
     chunk = {};
-    iterg7mCGFk = new AsyncIter();
+    itergUnpjTK = new AsyncIter();
     (async function($lastRes) {
       var _ref;
       try {
@@ -2426,20 +2461,20 @@ async function file2run(args, params, ctx) {
           chunk = await r.next();
           res = (chunk.value || "");
           $lastRes = transformOutput(res) || $lastRes;
-          iterg7mCGFk.result = {
+          itergUnpjTK.result = {
             value: $lastRes
           }
         }
-        _ref = iterg7mCGFk.result = {
+        _ref = itergUnpjTK.result = {
           value: $lastRes,
           done: true
         }
       } catch (e) {
-        _ref = (iterg7mCGFk.err = e);
+        _ref = (itergUnpjTK.err = e);
       }
       return _ref;
     })();
-    _ref = iterg7mCGFk;
+    _ref = itergUnpjTK;
   }
   return _ref;
 }
